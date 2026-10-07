@@ -1,9 +1,8 @@
 """Plugin loader"""
 
 import sublime_plugin
-from pathlib import Path
 
-PACKAGE_NAME = Path(__file__).parent.name
+PACKAGE_NAME = __name__.split(".")[0]
 
 # load implementation
 sublime_plugin.reload_plugin(f"{PACKAGE_NAME}.language.pyserver_client.main")

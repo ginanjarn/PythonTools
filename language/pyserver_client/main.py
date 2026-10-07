@@ -1,9 +1,10 @@
-"""plugin entry point"""
+"""Plugin entry point for PythonTools"""
 
 import logging
+import os
 import shlex
 import time
-from collections import defaultdict
+from dataclasses import asdict
 from pathlib import Path
 from shutil import which as sh_which
 from typing import List, Optional
@@ -11,228 +12,167 @@ from typing import List, Optional
 import sublime
 import sublime_plugin
 
-from ..constant import LOGGING_CHANNEL, COMMAND_PREFIX, PACKAGE_NAME
-from ..plugin_core.child_process import ChildProcess
+from ..constant import LOGGING_CHANNEL, COMMAND_PREFIX, PACKAGE_NAME, SETTINGS_BASENAME
+from ..plugin_core.child_process import ChildProcess, ProcessArgs
 from ..plugin_core.client import Client
-from ..plugin_core.document import is_valid_document
-from ..plugin_core.sublime_settings import Settings
-from ..plugin_core.transport import StandardIO
+from ..plugin_core.transport_stdio import StandardIO
 
-from ..plugin_core.features.document_updater import _ApplyTextChangesCommand
-from ..plugin_core.features.server_manager import (
-    _StartServerCommand,
-    _TerminateServerCommand,
+from ..plugin_core.plugin import (
+    BasePlugin,
+    is_valid_document,
+    _BaseTextCommand,
+    EventListener,
+    TextChangeListener,
 )
-from ..plugin_core.features.initializer import _InitializeCommand
-from ..plugin_core.features.text_document.synchronization import (
-    DocumentSynchronizeEventListener,
-    DocumentSynchronizeTextChangeListener,
-)
-from ..plugin_core.features.text_document.completion import CompletionEventListener
-from ..plugin_core.features.text_document.signature_help import (
-    _DocumentSignatureHelpCommand,
-    DocumentSignatureHelpEventListener,
-)
-from ..plugin_core.features.text_document.hover import HoverEventListener
-from ..plugin_core.features.text_document.formatting import _DocumentFormattingCommand
-from ..plugin_core.features.text_document.definition import _GotoDefinitionCommand
-from ..plugin_core.features.text_document.rename import (
-    _PrepareRenameCommand,
-    _RenameCommand,
-)
-from ..plugin_core.features.text_document.symbol import _DocumentSymbolCommand
+
+# -------------------------- Globals ------------------------------------
 
 LOGGER = logging.getLogger(LOGGING_CHANNEL)
-_RUN_COMMAND_AFTER: int = -1
+CLIENT: Optional[Client] = None
+_RUN_COMMAND_AFTER: float = -1
+
+# -------------------------- Helpers ------------------------------------
 
 
-def get_envs_settings() -> Optional[dict]:
-    """get environments defined in '*.sublime-settings'"""
-
-    with Settings() as settings:
-        if envs := settings.get("envs"):
-            return envs
-
-        # Prevent multiple call run_command
-        now = time.time()
-        global _RUN_COMMAND_AFTER
-        if now < _RUN_COMMAND_AFTER:
-            return None
-
-        duration = 5  # in second
-        _RUN_COMMAND_AFTER = now + duration
-
-        sublime.active_window().run_command(f"{COMMAND_PREFIX}_set_environment")
+def _run_set_environment_command():
+    global _RUN_COMMAND_AFTER
+    now = time.time()
+    if now < _RUN_COMMAND_AFTER:
         return None
 
+    _RUN_COMMAND_AFTER = now + 5  # prevent repeated calls within 5s
+    sublime.active_window().run_command(f"{COMMAND_PREFIX}_set_environment")
+    return None
 
-class InitializerEventListener(sublime_plugin.EventListener):
 
-    client: Client = None
+def get_envs() -> Optional[dict]:
+    """Retrieve environments defined in '*.sublime-settings' or trigger setup."""
+    settings = sublime.load_settings(SETTINGS_BASENAME)
+    if envs := settings.get("envs"):
+        return envs
 
+    _run_set_environment_command()
+    return None
+
+
+_name_to_level_map = {
+    "error": logging.ERROR,
+    "warning": logging.WARNING,
+    "info": logging.INFO,
+    "debug": logging.DEBUG,
+}
+
+
+def _get_logging_level() -> int:
+    """Return logging level from settings."""
+
+    settings = sublime.load_settings(SETTINGS_BASENAME)
+    level = settings.get("logging_level")
+    try:
+        return _name_to_level_map[level.lower()]
+    except KeyError:
+        return logging.NOTSET
+
+
+def setup_logger() -> None:
+    """Configure logger."""
+    LOGGER.setLevel(_get_logging_level())
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        logging.Formatter("%(levelname)s %(filename)s:%(lineno)d  %(message)s")
+    )
+    LOGGER.addHandler(handler)
+
+
+def server_executable() -> List[str]:
+    """Get server executable."""
+    settings = sublime.load_settings(SETTINGS_BASENAME)
+    executable = settings.get("python")
+    if not executable:
+        executable = sh_which("python", mode=os.X_OK)
+    if not executable:
+        raise RuntimeError("Unable to find Python executable")
+    return [executable, "-m", "pyserver", "-i"]
+
+
+def server_args() -> List[str]:
+    """Collect server arguments from settings and logger level."""
+    settings = sublime.load_settings(SETTINGS_BASENAME)
+    args = set(shlex.split(settings.get("args", "")))
+
+    if LOGGER.level == logging.DEBUG:
+        args.add("--verbose")
+    return list(filter(None, args))
+
+
+def server_command() -> List[str]:
+    """Build server command with executable and args."""
+    return server_executable() + server_args()
+
+
+def server_cwd() -> Optional[Path]:
+    """Return working directory for server."""
+    return Path(sublime.packages_path()) / PACKAGE_NAME / "pyserver"
+
+
+# -------------------------- Event Listener ------------------------------------
+
+
+class ServerRunner(BasePlugin, sublime_plugin.EventListener):
     def on_activated_async(self, view: sublime.View):
-        if not is_valid_document(view):
+        if not (
+            is_valid_document(view)
+            and self.client
+            and not self.client.is_ready()
+        ):
             return
-        if not self.client:
-            return
-        if self.client.is_ready():
-            return
-
+        args = ProcessArgs(server_command(), env=get_envs())
         view.run_command(
-            f"{COMMAND_PREFIX}_start_server",
-            {
-                "command": lsserver_command(),
-                "envs": get_envs_settings(),
-            },
+            COMMAND_PREFIX, {"action": "start_server", "process_args": asdict(args)}
         )
 
 
 # -------------------------- Plugin Commands ------------------------------------
 
 
-class PythonToolsInitializeCommand(_InitializeCommand):
-    """PythonToolsInitializeCommand"""
-
-
-class PythonToolsDocumentSignatureHelpCommand(_DocumentSignatureHelpCommand):
-    """PythonToolsDocumentSignatureHelpCommand"""
-
-
-class PythonToolsDocumentFormattingCommand(_DocumentFormattingCommand):
-    """PythonToolsDocumentFormattingCommand"""
-
-
-class PythonToolsGotoDefinitionCommand(_GotoDefinitionCommand):
-    """PythonToolsGotoDefinitionCommand"""
-
-
-class PythonToolsPrepareRenameCommand(_PrepareRenameCommand):
-    """PythonToolsPrepareRenameCommand"""
-
-
-class PythonToolsRenameCommand(_RenameCommand):
-    """PythonToolsRenameCommand"""
-
-
-class PythonToolsDocumentSymbolCommand(_DocumentSymbolCommand):
-    """PythonToolsDocumentSymbolCommand"""
-
-
-class PythonToolsApplyTextChangesCommand(_ApplyTextChangesCommand):
-    """PythonToolsApplyTextChangesCommand"""
-
-
-class PythonToolsStartServerCommand(_StartServerCommand):
-    """PythonToolsStartServerCommand"""
-
-
-class PythonToolsTerminateServerCommand(_TerminateServerCommand):
-    """PythonToolsTerminateServerCommand"""
-
-
-def setup_logger():
+class PythonToolsCommand(_BaseTextCommand):
     """"""
-    level = _get_logging_settings()
-    LOGGER.setLevel(level)
-    fmt = logging.Formatter("%(levelname)s %(filename)s:%(lineno)d  %(message)s")
-
-    sh = logging.StreamHandler()
-    sh.setFormatter(fmt)
-    LOGGER.addHandler(sh)
 
 
-def _get_logging_settings():
-    """get logging level defined in '*.sublime-settings'"""
-    name_to_loglevel_map = defaultdict(
-        lambda: logging.NOTSET,
-        {
-            "error": logging.ERROR,
-            "warning": logging.WARNING,
-            "info": logging.INFO,
-            "debug": logging.DEBUG,
-        },
-    )
-    with Settings() as settings:
-        named_level = settings.get("logging_level", "")
-    return name_to_loglevel_map[str(named_level).lower()]
+# -------------------------- Client Setup ------------------------------------
 
 
-def lsserver_command() -> List[str]:
-    python = None
-    with Settings() as settings:
-        if executable_path := settings.get("python", None):
-            python = executable_path
-        # find from PATH
-        elif executable_path := sh_which("python"):
-            python = executable_path
-        else:
-            raise Exception("unable find python executable")
-    return [python, "-m", "pyserver", "-i"] + lsserver_args()
-
-
-def lsserver_args() -> List[str]:
-    args = set()
-
-    with Settings() as settings:
-        if settings_flags := settings.get("args"):
-            args.update(shlex.split(settings_flags))
-
-    if LOGGER.level == logging.DEBUG:
-        args.add("--verbose")
-    return [arg for arg in args if arg]
-
-
-def lsserver_workdir() -> Optional[str]:
-    return str(Path(sublime.packages_path()) / PACKAGE_NAME / "pyserver")
-
-
-# CLIENT SINGLETON
-CLIENT = None
-
-
-def setup_client():
-    """"""
+def setup_client() -> None:
+    """Initialize client singleton."""
     global CLIENT
-
-    command = lsserver_command()
-    child = ChildProcess(command, lsserver_workdir())
-    transport = StandardIO(child)
-    CLIENT = Client(child, transport)
+    child = ChildProcess(ProcessArgs(server_command(), server_cwd()))
+    CLIENT = Client(child, StandardIO(child))
 
 
-def setup_plugins(client: Client) -> None:
-    for command_or_event in {
-        InitializerEventListener,
-        # ----------------------
-        _InitializeCommand,
-        _StartServerCommand,
-        _TerminateServerCommand,
-        DocumentSynchronizeEventListener,
-        DocumentSynchronizeTextChangeListener,
-        CompletionEventListener,
-        _DocumentSignatureHelpCommand,
-        DocumentSignatureHelpEventListener,
-        HoverEventListener,
-        _DocumentFormattingCommand,
-        _GotoDefinitionCommand,
-        _PrepareRenameCommand,
-        _RenameCommand,
-        _DocumentSymbolCommand,
-    }:
-        command_or_event.client = client
+def setup_plugins() -> None:
+    """Attach client to all commands and event listeners."""
+    BasePlugin.client = CLIENT
 
 
-# ----------------------------- Entry Points ------------------------------------
+# -------------------------- Entry Points ------------------------------------
 
 
-def plugin_loaded():
-    """plugin entry point"""
+def plugin_loaded() -> None:
+    """Executed when plugin is loaded."""
     setup_logger()
     setup_client()
-    setup_plugins(CLIENT)
+    setup_plugins()
 
 
-def plugin_unloaded():
-    """executed before plugin unloaded"""
+def plugin_unloaded() -> None:
+    """Executed before plugin is unloaded."""
     if CLIENT:
-        CLIENT.terminate()
+        CLIENT.shutdown()
+
+
+__all__ = [
+    "ServerRunner",
+    "PythonToolsCommand",
+    "EventListener",
+    "TextChangeListener",
+]

@@ -1,7 +1,6 @@
 """package level constant"""
 
 PACKAGE_NAME = "PythonTools"
-LANGUAGE_ID = "python"
 LOGGING_CHANNEL = PACKAGE_NAME
 
 # Sublime Text constants

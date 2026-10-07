@@ -1,7 +1,8 @@
 [
 	{
 		"caption": "Format Code",
-		"command": "python_tools_document_formatting",
+		"command": "python_tools",
+		"args": {"action": "document_formatting"},
 		"id": "python_tools",
 		"mnemonic": "F"
 	},
@@ -11,7 +12,8 @@
 	},
 	{
 		"caption": "Show Definition",
-		"command": "python_tools_goto_definition",
+		"command": "python_tools",
+		"args": {"action": "document_definition"},
 		"id": "python_tools",
 		"mnemonic": "i"
 	},
@@ -21,7 +23,8 @@
 	},
 	{
 		"caption": "Rename symbol...",
-		"command": "python_tools_prepare_rename",
+		"command": "python_tools",
+		"args": {"action": "document_prepare_rename"},
 		"id": "python_tools",
 		"mnemonic": "R"
 	}

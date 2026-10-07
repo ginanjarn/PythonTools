@@ -1,26 +1,32 @@
 [
 	{
 		"caption": "Python: Start server",
-		"command": "python_tools_start_server"
+		"command": "python_tools",
+		"args": {"action": "start_server"}
 	},
 	{
 		"caption": "Python: Terminate server",
-		"command": "python_tools_terminate_server"
+		"command": "python_tools",
+		"args": {"action": "terminate_server"}
 	},
 	{
 		"caption" : "Format Code",
-		"command" : "python_tools_document_formatting",
+		"command" : "python_tools",
+		"args": {"action": "document_formatting"}
 	},
 	{
 		"caption" : "Show Definition",
-		"command" : "python_tools_goto_definition",
+		"command" : "python_tools",
+		"args": {"action": "document_definition"}
 	},
 	{
 		"caption" : "Code Action",
-		"command" : "python_tools_code_action",
+		"command" : "python_tools",
+		"args": {"action": "document_code_action"}
 	},
 	{
 		"caption" : "Document Symbol",
-		"command" : "python_tools_document_symbol",
+		"command" : "python_tools",
+		"args": {"action": "document_symbol"}
 	}
 ]
