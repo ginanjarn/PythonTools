@@ -1,0 +1,22 @@
+[
+	{
+		"caption": "Terminate Language Server",
+		"command": "python_tools",
+		"args": {"action": "terminate_server"}
+	},
+	{
+		"caption" : "Format Document",
+		"command" : "python_tools",
+		"args": {"action": "document_formatting"}
+	},
+	{
+		"caption" : "Code Actions...",
+		"command" : "python_tools",
+		"args": {"action": "document_code_action"}
+	},
+	{
+		"caption" : "Document Symbols",
+		"command" : "python_tools",
+		"args": {"action": "document_symbol"}
+	}
+]

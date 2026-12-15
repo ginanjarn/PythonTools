@@ -3,79 +3,90 @@
 import logging
 import os
 import shlex
-import time
-from dataclasses import asdict
+from collections import defaultdict
 from pathlib import Path
 from shutil import which as sh_which
-from typing import List, Optional
+from typing import List, Optional, Any
 
 import sublime
-import sublime_plugin
 
-from ..constant import LOGGING_CHANNEL, COMMAND_PREFIX, PACKAGE_NAME, SETTINGS_BASENAME
-from ..plugin_core.child_process import ChildProcess, ProcessArgs
-from ..plugin_core.client import Client
-from ..plugin_core.transport_stdio import StandardIO
-
-from ..plugin_core.plugin import (
-    BasePlugin,
-    is_valid_document,
-    _BaseTextCommand,
-    EventListener,
-    TextChangeListener,
+from ..plugin_core.child_process import Module, ProcessOptions
+from ..plugin_core.language_client import (
+    LanguageClient,
+    PluginCoreApplyTextChangesCommand,
+    PluginCoreEventListener,
+    PluginCoreTextChangeListener,
 )
+from ..plugin_core.language_client import (
+    PluginCoreTextCommand as _PluginCoreTextCommand,
+)
+from ..plugin_core.options import ClientOptions, ServerOptions, TransportKind
+from ..plugin_core.utils import debounce
 
 # -------------------------- Globals ------------------------------------
+PACKAGE_NAME = __name__.split(".")[0]
+COMMAND_NAME = "python_tools"
 
-LOGGER = logging.getLogger(LOGGING_CHANNEL)
-CLIENT: Optional[Client] = None
-_RUN_COMMAND_AFTER: float = -1
+LOGGER = logging.getLogger(PACKAGE_NAME)
+CLIENT: Optional[LanguageClient] = None
+
+# -------------------------- Settings -----------------------------------
+SETTINGS_BASENAME = "Python.sublime-settings"
+# Setting keys
+SETTINGS_EXECUTABLE = "python"
+SETTINGS_ENVS = "envs"
+SETTINGS_ARGS = "args"
+SETTINGS_LOG_LEVEL = "logging_level"
+
+
+def get_setting(field: str, default: Optional[Any] = None) -> Optional[Any]:
+    return sublime.load_settings(SETTINGS_BASENAME).get(field, default)
+
+
+# -------------------------- Commands -----------------------------------
+
+
+class PythonToolsCommand(_PluginCoreTextCommand):
+    """'COMMAND_NAME' implementation"""
+
 
 # -------------------------- Helpers ------------------------------------
 
 
+@debounce(5)
 def _run_set_environment_command():
-    global _RUN_COMMAND_AFTER
-    now = time.time()
-    if now < _RUN_COMMAND_AFTER:
-        return None
-
-    _RUN_COMMAND_AFTER = now + 5  # prevent repeated calls within 5s
-    sublime.active_window().run_command(f"{COMMAND_PREFIX}_set_environment")
-    return None
+    sublime.active_window().run_command(f"{COMMAND_NAME}_set_environment")
 
 
 def get_envs() -> Optional[dict]:
     """Retrieve environments defined in '*.sublime-settings' or trigger setup."""
-    settings = sublime.load_settings(SETTINGS_BASENAME)
-    if envs := settings.get("envs"):
+    if envs := get_setting(SETTINGS_ENVS):
         return envs
 
     _run_set_environment_command()
     return None
 
 
-_name_to_level_map = {
-    "error": logging.ERROR,
-    "warning": logging.WARNING,
-    "info": logging.INFO,
-    "debug": logging.DEBUG,
-}
+_SETTINGS_TO_LEVEL = defaultdict(
+    lambda: logging.NOTSET,
+    {
+        "error": logging.ERROR,
+        "warning": logging.WARNING,
+        "info": logging.INFO,
+        "debug": logging.DEBUG,
+    },
+)
 
 
 def _get_logging_level() -> int:
     """Return logging level from settings."""
-
-    settings = sublime.load_settings(SETTINGS_BASENAME)
-    level = settings.get("logging_level")
-    try:
-        return _name_to_level_map[level.lower()]
-    except KeyError:
-        return logging.NOTSET
+    level = get_setting(SETTINGS_LOG_LEVEL, "").lower()
+    return _SETTINGS_TO_LEVEL[level]
 
 
 def setup_logger() -> None:
     """Configure logger."""
+
     LOGGER.setLevel(_get_logging_level())
     handler = logging.StreamHandler()
     handler.setFormatter(
@@ -84,19 +95,19 @@ def setup_logger() -> None:
     LOGGER.addHandler(handler)
 
 
-def server_executable() -> List[str]:
-    """Get server executable."""
-    settings = sublime.load_settings(SETTINGS_BASENAME)
-    executable = settings.get("python")
+def get_python() -> str:
+    """Get python executable"""
+
+    python = get_setting(SETTINGS_EXECUTABLE)
+    executable = sh_which(python, mode=os.X_OK) or sh_which("python", mode=os.X_OK)
     if not executable:
-        executable = sh_which("python", mode=os.X_OK)
-    if not executable:
-        raise RuntimeError("Unable to find Python executable")
-    return [executable, "-m", "pyserver", "-i"]
+        raise OSError("Unable to find Python executable")
+    return executable
 
 
-def server_args() -> List[str]:
+def server_argv() -> List[str]:
     """Collect server arguments from settings and logger level."""
+
     settings = sublime.load_settings(SETTINGS_BASENAME)
     args = set(shlex.split(settings.get("args", "")))
 
@@ -105,63 +116,50 @@ def server_args() -> List[str]:
     return list(filter(None, args))
 
 
-def server_command() -> List[str]:
-    """Build server command with executable and args."""
-    return server_executable() + server_args()
-
-
 def server_cwd() -> Optional[Path]:
     """Return working directory for server."""
     return Path(sublime.packages_path()) / PACKAGE_NAME / "pyserver"
 
 
-# -------------------------- Event Listener ------------------------------------
+def get_process_options() -> ProcessOptions:
+    """Get process options"""
 
-
-class ServerRunner(BasePlugin, sublime_plugin.EventListener):
-    def on_activated_async(self, view: sublime.View):
-        if not (
-            is_valid_document(view)
-            and self.client
-            and not self.client.is_ready()
-        ):
-            return
-        args = ProcessArgs(server_command(), env=get_envs())
-        view.run_command(
-            COMMAND_PREFIX, {"action": "start_server", "process_args": asdict(args)}
-        )
-
-
-# -------------------------- Plugin Commands ------------------------------------
-
-
-class PythonToolsCommand(_BaseTextCommand):
-    """"""
-
-
-# -------------------------- Client Setup ------------------------------------
-
-
-def setup_client() -> None:
-    """Initialize client singleton."""
-    global CLIENT
-    child = ChildProcess(ProcessArgs(server_command(), server_cwd()))
-    CLIENT = Client(child, StandardIO(child))
-
-
-def setup_plugins() -> None:
-    """Attach client to all commands and event listeners."""
-    BasePlugin.client = CLIENT
+    return Module(
+        get_python(),
+        "pyserver",
+        server_argv(),
+        str(server_cwd()),
+        get_envs(),
+    )
 
 
 # -------------------------- Entry Points ------------------------------------
 
 
+def get_client_options():
+    """"""
+    options = ClientOptions(SETTINGS_BASENAME, COMMAND_NAME)
+    return options
+
+
+def get_server_options():
+    """"""
+    options = ServerOptions(TransportKind.Ipc)
+    options.get_process_options = get_process_options
+    return options
+
+
 def plugin_loaded() -> None:
     """Executed when plugin is loaded."""
     setup_logger()
-    setup_client()
-    setup_plugins()
+
+    global CLIENT
+    CLIENT = LanguageClient(
+        "source.python",
+        "PyserverClient",
+        get_server_options(),
+        get_client_options(),
+    )
 
 
 def plugin_unloaded() -> None:
@@ -171,8 +169,8 @@ def plugin_unloaded() -> None:
 
 
 __all__ = [
-    "ServerRunner",
+    "PluginCoreEventListener",
+    "PluginCoreTextChangeListener",
+    "PluginCoreApplyTextChangesCommand",
     "PythonToolsCommand",
-    "EventListener",
-    "TextChangeListener",
 ]

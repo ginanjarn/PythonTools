@@ -1,0 +1,48 @@
+[
+	{
+		"caption": "Go To Definition",
+		"command": "python_tools",
+		"args": {"action": "document_definition"},
+		"id": "python_tools",
+		"mnemonic": "G"
+	},
+	{
+		"caption": "Go To References",
+		"command": "python_tools",
+		"args": {"action": "document_references"},
+		"id": "python_tools",
+		"mnemonic": "G"
+	},
+	{
+		"caption": "-",
+		"id": "python_tools",
+	},
+	{
+		"caption": "Rename Symbol",
+		"command": "python_tools",
+		"args": {"action": "document_prepare_rename"},
+		"id": "python_tools",
+		"mnemonic": "R"
+	},
+	{
+		"caption": "Format Document",
+		"command": "python_tools",
+		"args": {"action": "document_formatting"},
+		"id": "python_tools",
+		"mnemonic": "F"
+	},
+	{
+		"caption": "Refactor...",
+		"command": "python_tools",
+		"args": {"action": "document_code_action", "kinds": ["refactor"]},
+		"id": "python_tools",
+		"mnemonic": "e"
+	},
+	{
+		"caption": "Source Actions...",
+		"command": "python_tools",
+		"args": {"action": "document_code_action", "kinds": ["quickfix", "source"]},
+		"id": "python_tools",
+		"mnemonic": "o"
+	}
+]

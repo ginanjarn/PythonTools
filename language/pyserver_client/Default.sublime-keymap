@@ -1,0 +1,10 @@
+[
+    {
+        "keys": ["ctrl+alt+space"],
+        "command": "python_tools",
+        "args": {"action": "document_signature_help"},
+        "context": [
+            {"key": "selector", "operator": "equal", "operand": "source.python"},
+        ],
+    },
+]
