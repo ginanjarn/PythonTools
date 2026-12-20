@@ -1,9 +1,0 @@
-"""package level constant"""
-
-PACKAGE_NAME = "PythonTools"
-LOGGING_CHANNEL = PACKAGE_NAME
-
-# Sublime Text constants
-VIEW_SELECTOR = "source.python"
-SETTINGS_BASENAME = "Python.sublime-settings"
-COMMAND_PREFIX = "python_tools"
